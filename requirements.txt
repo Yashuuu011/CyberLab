@@ -1,0 +1,3 @@
+# Root shim so platforms expecting requirements.txt at repo root install the backend deps cleanly.
+-r backend/requirements.txt
+
