@@ -1,0 +1,40 @@
+# Environment & Secrets
+.env
+.env.local
+*.key
+*.pem
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Runtime Data & Quarantined Samples (NEVER commit malware/evidence/DBs)
+data/db/*
+data/vault/*
+data/evidence/*
+data/pcaps/*
+data/reports/*
+data/logs/*
+!data/**/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+*.log
+

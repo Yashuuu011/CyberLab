@@ -1,0 +1,43 @@
+{
+  "version": "1.0",
+  "description": "CyberLab WinMonitor defensive correlation rules (read-only indicator detection)",
+  "rules": [
+    {
+      "id": "WIN-001",
+      "title": "Encoded PowerShell Command Line",
+      "severity": "HIGH",
+      "field": "cmdline",
+      "patterns": ["-enc ", "-encodedcommand", "frombase64string"],
+      "mitre": "T1059.001",
+      "recommendation": "Verify the parent process and decode the command offline before trusting it."
+    },
+    {
+      "id": "WIN-002",
+      "title": "Suspicious Temp Directory Execution",
+      "severity": "MEDIUM",
+      "field": "exe",
+      "patterns": ["\\appdata\\local\\temp\\", "\\windows\\temp\\"],
+      "mitre": "T1204",
+      "recommendation": "Inspect executable signature, SHA-256 hash, and originating process."
+    },
+    {
+      "id": "WIN-003",
+      "title": "LOLBin Script/Download Utility Detected",
+      "severity": "MEDIUM",
+      "field": "name",
+      "patterns": ["mshta.exe", "certutil.exe", "bitsadmin.exe", "regsvr32.exe", "rundll32.exe"],
+      "mitre": "T1218",
+      "recommendation": "Review command-line arguments and associated network connections."
+    },
+    {
+      "id": "WIN-004",
+      "title": "Sysmon Event ID 13 Registry Persistence Modification",
+      "severity": "HIGH",
+      "event_id": 13,
+      "patterns": ["\\run\\", "\\runonce\\", "\\services\\"],
+      "mitre": "T1547.001",
+      "recommendation": "Confirm whether the autorun entry belongs to authorized software."
+    }
+  ]
+}
+

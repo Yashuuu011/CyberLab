@@ -1,0 +1,30 @@
+# Optional low-RAM PostgreSQL 16 Alpine service for CyberLab Phase 6
+# Start on demand:
+#   docker compose -f docker-compose.postgres.yml up -d
+# Stop to free RAM:
+#   docker compose -f docker-compose.postgres.yml down
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cyberlab-postgres
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: "1.0"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cyberlab}
+      POSTGRES_USER: ${POSTGRES_USER:-cyberlab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - cyberlab_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cyberlab} -d ${POSTGRES_DB:-cyberlab}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  cyberlab_pgdata:
+

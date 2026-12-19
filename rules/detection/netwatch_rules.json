@@ -1,0 +1,13 @@
+{
+  "version": "1.0",
+  "description": "CyberLab NetWatch defensive traffic anomaly thresholds",
+  "thresholds": {
+    "dns_high_entropy_bits": 3.8,
+    "dns_long_query_chars": 55,
+    "port_sweep_unique_ports": 15,
+    "port_sweep_window_seconds": 30,
+    "suspicious_ports": [4444, 5555, 6667, 8443, 9001, 1337, 31337],
+    "plain_text_credential_ports": [21, 23, 80, 110, 143]
+  }
+}
+

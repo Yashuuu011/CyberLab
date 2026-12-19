@@ -1,0 +1,40 @@
+# =============================================================================
+# CyberLab Core Dependencies (Lightweight — optimized for 8 GB RAM Windows 10)
+# All packages here are pure-Python or ship standard cross-platform wheels.
+# =============================================================================
+
+# Web API & Real-time WebSockets
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+pydantic>=2.9.0,<3.0.0
+pydantic-settings>=2.6.0,<3.0.0
+python-multipart>=0.0.12,<1.0.0
+
+# Database & Migrations (PostgreSQL driver + SQLite WAL default)
+SQLAlchemy>=2.0.35,<3.0.0
+alembic>=1.13.3,<2.0.0
+psycopg[binary]>=3.2.0,<4.0.0
+
+# Authentication & Security
+PyJWT>=2.9.0,<3.0.0
+argon2-cffi>=23.1.0,<26.0.0
+cryptography>=43.0.0
+
+# Networking, WebSec & LinkGuard
+httpx>=0.27.2,<1.0.0
+dnspython>=2.6.1,<3.0.0
+beautifulsoup4>=4.12.3,<5.0.0
+tldextract>=5.1.2,<6.0.0
+
+# System & Windows Endpoint Monitoring (lightweight)
+psutil>=6.0.0,<8.0.0
+
+# Static Reporting & Templates
+Jinja2>=3.1.4,<4.0.0
+
+# Phase 7 File Analyzer (PE structural inspection)
+pefile>=2023.2.7
+
+# Testing & Quality
+pytest>=8.3.0,<10.0.0
+

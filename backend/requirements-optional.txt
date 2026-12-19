@@ -1,0 +1,26 @@
+# =============================================================================
+# CyberLab Optional Module Adapters (install only what you need)
+# Note: Some C-extension packages may lag on Python 3.14 Windows wheels.
+# Pure-Python fallbacks inside CyberLab keep modules functional without them.
+# =============================================================================
+
+# Module F: MalwareLab
+pefile>=2023.2.7
+yara-python>=4.5.0
+
+# Module G: NetWatch (requires Npcap on Windows for live capture; offline PCAP works without)
+scapy>=2.6.0
+
+# Module D: DroidAudit (optional heavy APK parser; stdlib ZIP+AXML fallback included)
+# androguard>=4.1.0
+
+# Module E: WinMonitor (offline .evtx parsing & native Win32 APIs)
+# python-evtx>=0.7.4
+# pywin32>=308
+
+# Module H: Forensics (image EXIF metadata)
+Pillow>=10.4.0
+
+# Optional PostgreSQL driver (when switching DATABASE_URL away from SQLite)
+# psycopg[binary]>=3.2.0
+
