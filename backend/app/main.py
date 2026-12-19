@@ -1,22 +1,25 @@
 """CyberLab FastAPI application entrypoint (Phase 3 Backend Architecture)."""
 
+import asyncio
 import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
+from app.api.system import _build_health_payload
 from app.config import PROJECT_ROOT, get_settings
 from app.core import lab_models, models  # noqa: F401 — registers SQLAlchemy metadata
 from app.core.errors import register_exception_handlers
 from app.core.logging_config import configure_logging
 from app.core.rate_limiter import rate_limiter
+from app.core.scan_manager import get_unified_dashboard_stats
 from app.core.seed import seed_database
 from app.database import Base, SessionLocal, engine
 
@@ -123,6 +126,33 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(api_router)
+
+    @app.websocket("/ws/live")
+    async def websocket_live_stream(websocket: WebSocket) -> None:
+        """Stream real-time health and unified SOC dashboard updates every 3s."""
+        origin = websocket.headers.get("origin")
+        if origin and origin.rstrip("/") not in settings.cors_origin_list:
+            await websocket.close(code=1008)
+            return
+
+        await websocket.accept()
+        try:
+            while True:
+                db = SessionLocal()
+                try:
+                    payload = {
+                        "type": "snapshot",
+                        "health": _build_health_payload(db),
+                        "dashboard": get_unified_dashboard_stats(db),
+                    }
+                finally:
+                    db.close()
+                await websocket.send_json(payload)
+                await asyncio.sleep(3)
+        except WebSocketDisconnect:
+            logger.debug("Live WebSocket client disconnected.")
+        except Exception as exc:
+            logger.debug("Live WebSocket closed: %s", exc)
 
     # Low-RAM single-process mode: serve built React SPA if present
     frontend_dist = PROJECT_ROOT / "frontend" / "dist"

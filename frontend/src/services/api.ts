@@ -7,7 +7,68 @@ import type {
   SystemInfoResponse,
 } from '../types/cyberlab';
 
-export const API_BASE_URL: string = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+const STORAGE_KEY_API_URL = 'cyberlab_api_base_url';
+const STORAGE_KEY_TOKEN = 'cyberlab_access_token';
+const STORAGE_KEY_USER = 'cyberlab_user';
+
+const ENV_API_BASE_URL: string = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+function readInitialApiBaseUrl(): string {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY_API_URL);
+    if (saved !== null) {
+      return saved.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return ENV_API_BASE_URL;
+}
+
+export let API_BASE_URL: string = readInitialApiBaseUrl();
+
+export function getEffectiveApiBaseUrl(): string {
+  return API_BASE_URL;
+}
+
+export function setCustomApiBaseUrl(rawUrl: string): string {
+  const cleaned = rawUrl.trim().replace(/\/+$/, '');
+  API_BASE_URL = cleaned;
+  apiClient.defaults.baseURL = cleaned;
+  try {
+    if (cleaned) {
+      window.localStorage.setItem(STORAGE_KEY_API_URL, cleaned);
+    } else {
+      window.localStorage.removeItem(STORAGE_KEY_API_URL);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return cleaned;
+}
+
+export function resetApiBaseUrl(): string {
+  API_BASE_URL = ENV_API_BASE_URL;
+  apiClient.defaults.baseURL = ENV_API_BASE_URL;
+  try {
+    window.localStorage.removeItem(STORAGE_KEY_API_URL);
+  } catch {
+    // ignore storage errors
+  }
+  return ENV_API_BASE_URL;
+}
+
+export function getLiveWebSocketUrl(): string | null {
+  const base = API_BASE_URL || window.location.origin;
+  if (!base) return null;
+  try {
+    const parsed = new URL(base);
+    const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${parsed.host}/ws/live`;
+  } catch {
+    return null;
+  }
+}
 
 export const HEALTH_POLL_MS: number = Math.max(
   5000,
@@ -23,6 +84,50 @@ export const apiClient: AxiosInstance = axios.create({
   },
 });
 
+export interface AuthUser {
+  id: number;
+  username: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export function getStoredToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(STORAGE_KEY_TOKEN);
+  } catch {
+    return null;
+  }
+}
+
+export function getStoredUser(): AuthUser | null {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY_USER);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAuthSession(): void {
+  try {
+    window.sessionStorage.removeItem(STORAGE_KEY_TOKEN);
+    window.sessionStorage.removeItem(STORAGE_KEY_USER);
+  } catch {
+    // ignore
+  }
+}
+
+apiClient.interceptors.request.use((config) => {
+  const token = getStoredToken();
+  if (token) {
+    config.headers = config.headers ?? {};
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
 export interface ApiErrorInfo {
   message: string;
   status?: number;
@@ -35,31 +140,67 @@ export function extractApiError(error: unknown): ApiErrorInfo {
     const axiosErr = error as AxiosError<{
       error?: { code?: string; message?: string };
       detail?: string;
-    }>;
+    } | string>;
     if (axiosErr.code === 'ECONNABORTED') {
       return {
-        message: 'Backend request timed out. Check if FastAPI is responsive.',
+        message: 'Backend request timed out. Free Render instances may take ~30–60s to wake up — please retry.',
         code: 'TIMEOUT',
         isNetworkError: true,
       };
     }
     if (!axiosErr.response) {
-      const target = API_BASE_URL || 'configured API proxy';
+      const target = API_BASE_URL || window.location.origin;
       return {
-        message: `Cannot reach backend API at ${target}. Verify FastAPI is running and CORS allows this origin.`,
+        message: `Cannot reach backend API at ${target}. Verify FastAPI/Render is running and CORS allows ${window.location.origin}.`,
         code: 'NETWORK_ERROR',
         isNetworkError: true,
       };
     }
-    const payload = axiosErr.response.data;
-    const msg =
-      payload?.error?.message ||
-      (typeof payload?.detail === 'string' ? payload.detail : undefined) ||
-      `Request failed with HTTP ${axiosErr.response.status}`;
+
+    const status = axiosErr.response.status;
+    const rawData = axiosErr.response.data;
+
+    // Detect missing VITE_API_BASE_URL hitting Vercel static 404 directly
+    if (
+      status === 404 &&
+      !API_BASE_URL &&
+      (typeof rawData === 'string' && rawData.toLowerCase().includes('could not be found'))
+    ) {
+      return {
+        message:
+          'No Backend API URL is connected. Enter your FastAPI/Render URL (e.g. https://your-backend.onrender.com) below or set VITE_API_BASE_URL in Vercel.',
+        status: 404,
+        code: 'API_URL_NOT_CONFIGURED',
+        isNetworkError: true,
+      };
+    }
+
+    if (typeof rawData === 'object' && rawData !== null) {
+      const msg =
+        rawData.error?.message ||
+        (typeof rawData.detail === 'string' ? rawData.detail : undefined) ||
+        `Request failed with HTTP ${status}`;
+      return {
+        message: msg,
+        status,
+        code: rawData.error?.code,
+        isNetworkError: false,
+      };
+    }
+
+    if (status === 404 && !API_BASE_URL) {
+      return {
+        message:
+          'No Backend API URL is configured for this deployment. Enter your Render/FastAPI backend URL below to connect.',
+        status: 404,
+        code: 'API_URL_NOT_CONFIGURED',
+        isNetworkError: true,
+      };
+    }
+
     return {
-      message: msg,
-      status: axiosErr.response.status,
-      code: payload?.error?.code,
+      message: `Request failed with HTTP ${status}`,
+      status,
       isNetworkError: false,
     };
   }
@@ -83,6 +224,56 @@ export async function apiPost<TResponse, TBody = unknown>(
   return data;
 }
 
+export async function apiDelete<TResponse = unknown>(
+  url: string,
+  config?: AxiosRequestConfig,
+): Promise<TResponse> {
+  const { data } = await apiClient.delete<TResponse>(url, config);
+  return data;
+}
+
+export async function apiPut<TResponse, TBody = unknown>(
+  url: string,
+  body: TBody,
+  config?: AxiosRequestConfig,
+): Promise<TResponse> {
+  const { data } = await apiClient.put<TResponse>(url, body, config);
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// Auth API
+// ---------------------------------------------------------------------------
+export async function loginUser(
+  username: string,
+  password: string,
+): Promise<{ access_token: string; user: AuthUser }> {
+  const data = await apiPost<{ access_token: string; user: AuthUser }>('/api/auth/login', {
+    username,
+    password,
+  });
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY_TOKEN, data.access_token);
+    window.sessionStorage.setItem(STORAGE_KEY_USER, JSON.stringify(data.user));
+  } catch {
+    // ignore
+  }
+  return data;
+}
+
+export async function fetchMe(): Promise<AuthUser> {
+  const user = await apiGet<AuthUser>('/api/auth/me');
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user));
+  } catch {
+    // ignore
+  }
+  return user;
+}
+
+// ---------------------------------------------------------------------------
+// Core Read/Write APIs
+// ---------------------------------------------------------------------------
 export async function fetchBackendHealth(): Promise<{
   health: BackendHealth;
   latencyMs: number;
@@ -109,8 +300,77 @@ export async function fetchDashboardOverview(
   });
 }
 
-export async function fetchAlerts(limit = 10): Promise<AlertsListResponse> {
+export async function fetchAlerts(limit = 20): Promise<AlertsListResponse> {
   return apiGet<AlertsListResponse>('/api/alerts', { params: { limit } });
+}
+
+export async function createAlert(payload: {
+  module: string;
+  title: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
+  target?: string;
+  description?: string;
+}): Promise<Record<string, unknown>> {
+  return apiPost('/api/alerts', payload);
+}
+
+export async function acknowledgeAlert(alertId: number): Promise<Record<string, unknown>> {
+  return apiPost(`/api/alerts/${alertId}/acknowledge`, {});
+}
+
+export async function deleteAlert(alertId: number): Promise<{ deleted: boolean; id: number }> {
+  return apiDelete(`/api/alerts/${alertId}`);
+}
+
+export interface AuthorizedTargetItem {
+  id: number;
+  target: string;
+  target_type: string;
+  description: string;
+  owner: string;
+  is_active: boolean;
+  created_by: string;
+}
+
+export async function fetchAuthorizedTargets(): Promise<{
+  count: number;
+  targets: AuthorizedTargetItem[];
+}> {
+  return apiGet('/api/scopes/targets');
+}
+
+export async function addAuthorizedTarget(payload: {
+  target: string;
+  target_type: 'host' | 'ip' | 'cidr' | 'domain';
+  description: string;
+  owner: string;
+}): Promise<AuthorizedTargetItem> {
+  return apiPost('/api/scopes/targets', payload);
+}
+
+export async function deleteAuthorizedTarget(targetId: number): Promise<{ deleted: boolean }> {
+  return apiDelete(`/api/scopes/targets/${targetId}`);
+}
+
+export interface StoredSettingItem {
+  id: number;
+  setting_key: string;
+  setting_value: unknown;
+  updated_at: string;
+}
+
+export async function fetchBackendSettings(): Promise<{
+  count: number;
+  settings: StoredSettingItem[];
+}> {
+  return apiGet('/api/db/settings');
+}
+
+export async function saveBackendSetting(
+  key: string,
+  value: unknown,
+): Promise<StoredSettingItem> {
+  return apiPut(`/api/db/settings/${encodeURIComponent(key)}`, { setting_value: value });
 }
 
 // ---------------------------------------------------------------------------
@@ -406,6 +666,12 @@ export async function fetchUnifiedScanDetail(scanRef: string): Promise<UnifiedSc
 
 export async function cancelUnifiedScan(scanRef: string): Promise<UnifiedScanRecord> {
   return apiPost<UnifiedScanRecord>(`/api/unified/scans/${encodeURIComponent(scanRef)}/cancel`, {});
+}
+
+export async function deleteUnifiedScan(
+  scanRef: string,
+): Promise<{ deleted: boolean; scan_id: string }> {
+  return apiDelete(`/api/unified/scans/${encodeURIComponent(scanRef)}`);
 }
 
 export async function fetchConsolidatedReport(

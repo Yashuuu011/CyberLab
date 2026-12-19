@@ -1,33 +1,36 @@
 import {
   Activity,
   ArrowRight,
+  Check,
   CheckCircle2,
   FileSearch,
   Globe,
+  Link2,
+  Plus,
   Radar,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
-import {
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-} from 'recharts';
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import type { LayoutContext } from '../components/layout/AppLayout';
-import { DataSourceBadge, StatusPill } from '../components/ui/Badges';
+import { DataSourceBadge, SeverityBadge, StatusPill } from '../components/ui/Badges';
 import { Panel, StatCard } from '../components/ui/Card';
 import { EmptyState, ErrorBanner } from '../components/ui/States';
 import {
+  acknowledgeAlert,
+  createAlert,
+  deleteAlert,
   extractApiError,
+  fetchAlerts,
   fetchUnifiedDashboard,
   type UnifiedDashboardResponse,
 } from '../services/api';
+import type { BackendAlertItem } from '../types/cyberlab';
 
 const SEVERITY_COLORS: Record<string, string> = {
   Critical: '#ef4444',
@@ -46,22 +49,54 @@ const MODULE_ICONS: Record<string, typeof Radar> = {
 };
 
 export default function DashboardPage() {
-  const { health, healthError, healthLoading, latencyMs, lastCheckedAt, refreshHealth } =
-    useOutletContext<LayoutContext>();
+  const {
+    health,
+    healthError,
+    healthLoading,
+    latencyMs,
+    lastCheckedAt,
+    wsConnected,
+    liveDashboard,
+    apiBaseUrl,
+    authUser,
+    refreshHealth,
+    updateApiBaseUrl,
+  } = useOutletContext<LayoutContext>();
+
   const connected = Boolean(health && health.status === 'ok');
 
-  const [dashboard, setDashboard] = useState<UnifiedDashboardResponse | null>(null);
+  const [fetchedDashboard, setFetchedDashboard] = useState<UnifiedDashboardResponse | null>(null);
+  const [alerts, setAlerts] = useState<BackendAlertItem[]>([]);
   const [dataError, setDataError] = useState<string | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
+
+  // Quick backend URL connect input (shown when offline)
+  const [backendInput, setBackendInput] = useState(apiBaseUrl || 'https://');
+
+  // Writable Alert / Lab Note Composer
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteTarget, setNoteTarget] = useState('');
+  const [noteSeverity, setNoteSeverity] = useState<'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO'>('MEDIUM');
+  const [noteDesc, setNoteDesc] = useState('');
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteMsg, setNoteMsg] = useState<string | null>(null);
+  const [noteErr, setNoteErr] = useState<string | null>(null);
+
+  const dashboard = liveDashboard ?? fetchedDashboard;
 
   const loadDashboard = useCallback(async () => {
     setDataLoading(true);
     setDataError(null);
     try {
-      const data = await fetchUnifiedDashboard();
-      setDashboard(data);
+      const [dashData, alertData] = await Promise.all([
+        fetchUnifiedDashboard(),
+        fetchAlerts(12),
+      ]);
+      setFetchedDashboard(dashData);
+      setAlerts(alertData.alerts);
     } catch (err) {
-      setDashboard(null);
+      setFetchedDashboard(null);
+      setAlerts([]);
       setDataError(extractApiError(err).message);
     } finally {
       setDataLoading(false);
@@ -72,13 +107,81 @@ export default function DashboardPage() {
     if (connected) {
       void loadDashboard();
     } else {
-      setDashboard(null);
+      setFetchedDashboard(null);
+      setAlerts([]);
     }
   }, [connected, loadDashboard]);
 
   const handleRefresh = async () => {
     await refreshHealth();
     await loadDashboard();
+  };
+
+  const handleQuickConnect = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!/^https?:\/\/.+/i.test(backendInput.trim())) return;
+    await updateApiBaseUrl(backendInput.trim());
+  };
+
+  const handleCreateNote = async (e: FormEvent) => {
+    e.preventDefault();
+    setNoteErr(null);
+    setNoteMsg(null);
+    if (!noteTitle.trim()) {
+      setNoteErr('Enter a title for the alert or research note.');
+      return;
+    }
+    setNoteBusy(true);
+    try {
+      await createAlert({
+        module: 'manual',
+        title: noteTitle.trim(),
+        severity: noteSeverity,
+        target: noteTarget.trim() || undefined,
+        description: noteDesc.trim(),
+      });
+      setNoteTitle('');
+      setNoteTarget('');
+      setNoteDesc('');
+      setNoteMsg('Saved to live database.');
+      await loadDashboard();
+      window.setTimeout(() => setNoteMsg(null), 3000);
+    } catch (err) {
+      const info = extractApiError(err);
+      setNoteErr(
+        info.status === 401
+          ? 'Sign in first under Settings → Account Login (analyst or admin) to save alerts.'
+          : info.message,
+      );
+    } finally {
+      setNoteBusy(false);
+    }
+  };
+
+  const handleAck = async (id: number) => {
+    setNoteErr(null);
+    try {
+      await acknowledgeAlert(id);
+      await loadDashboard();
+    } catch (err) {
+      const info = extractApiError(err);
+      setNoteErr(
+        info.status === 401 ? 'Sign in under Settings to acknowledge alerts.' : info.message,
+      );
+    }
+  };
+
+  const handleDeleteAlert = async (id: number) => {
+    setNoteErr(null);
+    try {
+      await deleteAlert(id);
+      await loadDashboard();
+    } catch (err) {
+      const info = extractApiError(err);
+      setNoteErr(
+        info.status === 401 ? 'Sign in under Settings to delete alerts.' : info.message,
+      );
+    }
   };
 
   const sevData = dashboard
@@ -103,7 +206,9 @@ export default function DashboardPage() {
             {healthLoading && !health
               ? 'Connecting to FastAPI backend...'
               : connected
-                ? `Connected (${latencyMs !== null ? `${latencyMs} ms` : 'OK'}) · Live DB Telemetry`
+                ? wsConnected
+                  ? 'Real-time WebSocket Stream Active (updates every 3s)'
+                  : `Connected to FastAPI (${latencyMs !== null ? `${latencyMs} ms` : 'OK'})`
                 : 'Disconnected from Backend API'}
           </span>
           {lastCheckedAt && (
@@ -129,6 +234,38 @@ export default function DashboardPage() {
 
       {(healthError || (connected && dataError)) && (
         <ErrorBanner message={healthError ?? dataError ?? 'Unable to load dashboard data.'} />
+      )}
+
+      {/* Inline Quick Connect Card when offline */}
+      {!connected && !healthLoading && (
+        <Panel
+          title="Connect Your FastAPI / Render Backend"
+          subtitle="Paste your deployed backend URL (e.g. https://your-service.onrender.com or http://127.0.0.1:8000)"
+        >
+          <form onSubmit={(e) => void handleQuickConnect(e)} className="flex flex-wrap gap-2">
+            <div className="relative min-w-[260px] flex-1">
+              <Link2 className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+              <input
+                type="url"
+                value={backendInput}
+                onChange={(e) => setBackendInput(e.target.value)}
+                placeholder="https://cyberlab-backend.onrender.com"
+                required
+                className="w-full rounded-lg border border-slate-700 bg-[#080d18] py-2 pl-8 pr-3 font-mono text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+            >
+              Connect Backend
+            </button>
+          </form>
+          <p className="mt-2 text-[11px] text-slate-400">
+            Make sure your Render backend&apos;s <code className="font-mono text-slate-300">CORS_ORIGINS</code> env var includes{' '}
+            <code className="font-mono text-emerald-300">{window.location.origin}</code>.
+          </p>
+        </Panel>
       )}
 
       {/* Live Metrics KPI Grid */}
@@ -173,7 +310,7 @@ export default function DashboardPage() {
       {/* Integrated Module Status */}
       <Panel
         title="Integrated Security Modules"
-        subtitle="Live operational status from GET /api/unified/dashboard"
+        subtitle={wsConnected ? 'Streaming live via /ws/live' : 'Live status from GET /api/unified/dashboard'}
         action={dashboard && <DataSourceBadge source={dashboard.data_source} />}
       >
         {!dashboard ? (
@@ -280,46 +417,118 @@ export default function DashboardPage() {
         </Panel>
 
         <Panel
-          title="Recent Activity Log"
-          subtitle="Real audit events from activity_logs"
-          action={dashboard && <DataSourceBadge source="REAL_LIVE" />}
+          title="Live Alerts & Research Notes"
+          subtitle="Write, acknowledge, and manage real database alerts"
+          action={
+            !authUser ? (
+              <Link to="/settings" className="text-xs text-blue-400 hover:text-blue-300">
+                Sign in to write →
+              </Link>
+            ) : (
+              <DataSourceBadge source="REAL_LIVE" />
+            )
+          }
           className="lg:col-span-2"
         >
-          {!dashboard ? (
+          {/* Interactive Write Form */}
+          <form onSubmit={(e) => void handleCreateNote(e)} className="mb-4 space-y-2.5 rounded-lg border border-slate-800 bg-[#080d18] p-3">
+            <div className="grid gap-2 sm:grid-cols-3">
+              <input
+                type="text"
+                value={noteTitle}
+                onChange={(e) => setNoteTitle(e.target.value)}
+                placeholder="Write a finding or research note..."
+                disabled={!connected || noteBusy}
+                className="rounded-lg border border-slate-700 bg-[#0c1322] px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none sm:col-span-2"
+              />
+              <select
+                value={noteSeverity}
+                onChange={(e) => setNoteSeverity(e.target.value as typeof noteSeverity)}
+                disabled={!connected || noteBusy}
+                className="rounded-lg border border-slate-700 bg-[#0c1322] px-2.5 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+              >
+                <option value="CRITICAL">CRITICAL</option>
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="LOW">LOW</option>
+                <option value="INFO">INFO</option>
+              </select>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <input
+                type="text"
+                value={noteTarget}
+                onChange={(e) => setNoteTarget(e.target.value)}
+                placeholder="Target (optional)"
+                disabled={!connected || noteBusy}
+                className="rounded-lg border border-slate-700 bg-[#0c1322] px-3 py-1.5 font-mono text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={noteDesc}
+                onChange={(e) => setNoteDesc(e.target.value)}
+                placeholder="Details / observation (optional)"
+                disabled={!connected || noteBusy}
+                className="rounded-lg border border-slate-700 bg-[#0c1322] px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!connected || noteBusy}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {noteBusy ? 'Saving...' : 'Save Note'}
+              </button>
+            </div>
+            {noteErr && <p className="text-[11px] text-red-300">{noteErr}</p>}
+            {noteMsg && <p className="text-[11px] text-emerald-300">{noteMsg}</p>}
+          </form>
+
+          {!connected ? (
             <EmptyState
-              title="Activity stream unavailable"
-              description="Reconnect to the FastAPI backend to load live platform activity."
+              title="Alerts unavailable"
+              description="Connect your FastAPI backend above to view and write live alerts."
             />
-          ) : dashboard.recent_activity.length === 0 ? (
+          ) : alerts.length === 0 ? (
             <EmptyState
-              title="No activity recorded"
-              description="Actions performed across the 5 security modules will appear here."
+              title="No alerts recorded"
+              description="Use the form above to write your first research note or alert."
             />
           ) : (
-            <div className="space-y-2">
-              {dashboard.recent_activity.map((ev) => (
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {alerts.map((a) => (
                 <div
-                  key={ev.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080d18] px-3 py-2.5 text-xs"
+                  key={a.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080d18] px-3 py-2 text-xs"
                 >
-                  <div>
-                    <p className="font-mono text-slate-100">{ev.action}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-slate-100">{a.title}</p>
                     <p className="mt-0.5 text-[11px] text-slate-400">
-                      Module: <span className="font-mono text-blue-300">{ev.module}</span> ·{' '}
-                      {new Date(ev.timestamp).toLocaleString()}
+                      <span className="font-mono text-blue-300">{a.module}</span>
+                      {a.target ? ` · ${a.target}` : ''} · {a.status}
                     </p>
                   </div>
-                  <span
-                    className={`rounded px-2 py-0.5 font-mono text-[10px] uppercase ${
-                      ev.status === 'success'
-                        ? 'bg-emerald-500/15 text-emerald-300'
-                        : ev.status === 'error' || ev.status === 'blocked'
-                          ? 'bg-red-500/15 text-red-300'
-                          : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {ev.status}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <SeverityBadge severity={a.severity} />
+                    {a.status === 'open' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAck(a.id)}
+                        title="Acknowledge alert"
+                        className="rounded border border-emerald-500/30 p-1 text-emerald-300 hover:bg-emerald-500/10"
+                      >
+                        <Check className="h-3 w-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteAlert(a.id)}
+                      title="Delete alert"
+                      className="rounded border border-red-500/30 p-1 text-red-300 hover:bg-red-500/10"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

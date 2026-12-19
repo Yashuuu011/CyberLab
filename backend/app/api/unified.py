@@ -148,6 +148,23 @@ def cancel_scan(scan_ref: str, db: Session = Depends(get_db)) -> dict:
     return result
 
 
+@router.delete("/scans/{scan_ref}")
+def delete_scan_record(scan_ref: str, db: Session = Depends(get_db)) -> dict:
+    """Delete a completed/failed/cancelled scan and its cascaded findings."""
+    scan = find_scan_by_ref(db, scan_ref)
+    if scan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found.")
+    if scan.status in ("queued", "running"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cancel the active scan before deleting it.",
+        )
+    scan_id = scan.scan_uid or str(scan.id)
+    db.delete(scan)
+    db.commit()
+    return {"deleted": True, "scan_id": scan_id}
+
+
 @router.get("/reports/scan/{scan_ref}")
 def get_scan_report(
     scan_ref: str,

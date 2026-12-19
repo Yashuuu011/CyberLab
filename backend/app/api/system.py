@@ -46,6 +46,14 @@ class AuthorizedTargetCreate(BaseModel):
     owner: str = Field(default="local-lab", max_length=128)
 
 
+class AlertCreate(BaseModel):
+    module: str = Field(default="manual", min_length=2, max_length=64)
+    title: str = Field(..., min_length=3, max_length=255)
+    severity: str = Field(default="MEDIUM", pattern=r"^(CRITICAL|HIGH|MEDIUM|LOW|INFO)$")
+    target: str | None = Field(default=None, max_length=255)
+    description: str = Field(default="", max_length=2000)
+
+
 def _build_health_payload(db: Session) -> dict[str, Any]:
     settings = get_settings()
     mem = psutil.virtual_memory()
@@ -311,6 +319,77 @@ def list_alerts(
     }
 
 
+@router.post("/api/alerts", status_code=status.HTTP_201_CREATED)
+def create_alert(
+    payload: AlertCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(UserRole.ANALYST, UserRole.ADMIN)),
+) -> dict[str, Any]:
+    """Create a custom analyst alert / research note in the live database."""
+    row = Alert(
+        module=payload.module.strip().lower(),
+        title=payload.title.strip(),
+        severity=payload.severity.upper(),
+        status=AlertStatus.OPEN.value,
+        target=payload.target.strip() if payload.target else None,
+        description=payload.description.strip(),
+        data_source=DataSource.REAL_LIVE.value,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit_event(
+        db,
+        action="alert.created",
+        actor_id=user.id,
+        actor_username=user.username,
+        resource=f"alert:{row.id}",
+        method="POST",
+        path=request.url.path,
+        status_code=201,
+        client_ip=request.client.host if request.client else "local",
+    )
+    return {
+        "id": row.id,
+        "module": row.module,
+        "title": row.title,
+        "severity": row.severity,
+        "status": row.status,
+        "target": row.target,
+        "description": row.description,
+        "data_source": row.data_source,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+@router.delete("/api/alerts/{alert_id}")
+def delete_alert(
+    alert_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(UserRole.ANALYST, UserRole.ADMIN)),
+) -> dict[str, Any]:
+    """Delete an alert from the live database (Analyst/Admin only)."""
+    row = db.execute(select(Alert).where(Alert.id == alert_id)).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found.")
+    db.delete(row)
+    db.commit()
+    record_audit_event(
+        db,
+        action="alert.deleted",
+        actor_id=user.id,
+        actor_username=user.username,
+        resource=f"alert:{alert_id}",
+        method="DELETE",
+        path=request.url.path,
+        status_code=200,
+        client_ip=request.client.host if request.client else "local",
+    )
+    return {"deleted": True, "id": alert_id}
+
+
 @router.post("/api/alerts/{alert_id}/acknowledge")
 def acknowledge_alert(
     alert_id: int,
@@ -404,6 +483,36 @@ def add_authorized_target(
         client_ip=request.client.host if request.client else "local",
     )
     return {"id": row.id, "target": row.target, "target_type": row.target_type, "owner": row.owner}
+
+
+@router.delete("/api/scopes/targets/{target_id}")
+def delete_authorized_target(
+    target_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict[str, Any]:
+    """Remove an authorized testing target (Admin only)."""
+    row = db.execute(
+        select(AuthorizedTarget).where(AuthorizedTarget.id == target_id)
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target not found.")
+    target_name = row.target
+    db.delete(row)
+    db.commit()
+    record_audit_event(
+        db,
+        action="scope.target_deleted",
+        actor_id=admin.id,
+        actor_username=admin.username,
+        resource=f"target:{target_name}",
+        method="DELETE",
+        path=request.url.path,
+        status_code=200,
+        client_ip=request.client.host if request.client else "local",
+    )
+    return {"deleted": True, "id": target_id}
 
 
 @router.get("/api/audit/logs")

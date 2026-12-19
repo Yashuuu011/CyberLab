@@ -17,7 +17,7 @@ services:
       - key: BOOTSTRAP_ADMIN_PASSWORD
         sync: false
       - key: CORS_ORIGINS
-        sync: false
+        value: https://cyber-lab-eight.vercel.app,http://localhost:5173,http://127.0.0.1:5173
       - key: DATABASE_URL
         sync: false
 
@@ -34,4 +34,3 @@ services:
     envVars:
       - key: VITE_API_BASE_URL
         sync: false
-

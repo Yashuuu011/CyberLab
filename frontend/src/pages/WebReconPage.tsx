@@ -1,5 +1,6 @@
 import { Globe, Play, RotateCcw } from 'lucide-react';
 import { FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { DataSourceBadge } from '../components/ui/Badges';
 import { Panel } from '../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingState, NoticeBanner } from '../components/ui/States';
@@ -40,8 +41,11 @@ export default function WebReconPage() {
     <div className="space-y-6">
       <NoticeBanner title="Authorized Target Allowlist Enforced">
         Performs live read-only DNS, HTTP header, TLS certificate, and server banner inspection strictly
-        against hosts registered in <code className="font-mono text-blue-200">authorized_targets</code> (seeded with{' '}
-        <code className="font-mono text-blue-200">127.0.0.1</code> / <code className="font-mono text-blue-200">localhost</code>).
+        against hosts registered in <code className="font-mono text-blue-200">authorized_targets</code>.
+        Add your own authorized lab domain/IP under{' '}
+        <Link to="/settings" className="font-semibold underline text-blue-200">
+          Settings → Authorized Targets
+        </Link>.
       </NoticeBanner>
 
       <div className="grid gap-6 lg:grid-cols-3">

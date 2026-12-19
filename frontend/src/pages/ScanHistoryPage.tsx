@@ -1,10 +1,11 @@
-import { Ban, Download, Eye, History, RefreshCw, Search, X } from 'lucide-react';
+import { Ban, Download, Eye, History, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { DataSourceBadge, SeverityBadge, StatusPill } from '../components/ui/Badges';
 import { Panel } from '../components/ui/Card';
 import { EmptyState, ErrorBanner } from '../components/ui/States';
 import {
   cancelUnifiedScan,
+  deleteUnifiedScan,
   extractApiError,
   fetchUnifiedScanDetail,
   fetchUnifiedScans,
@@ -72,6 +73,19 @@ export default function ScanHistoryPage() {
       const updated = await cancelUnifiedScan(scanRef);
       if (selected && selected.scan_id === updated.scan_id) {
         setSelected(updated);
+      }
+      await loadHistory();
+    } catch (err) {
+      setError(extractApiError(err).message);
+    }
+  };
+
+  const handleDelete = async (scanRef: string) => {
+    setError(null);
+    try {
+      await deleteUnifiedScan(scanRef);
+      if (selected && selected.scan_id === scanRef) {
+        setSelected(null);
       }
       await loadHistory();
     } catch (err) {
@@ -187,13 +201,22 @@ export default function ScanHistoryPage() {
                         >
                           <Eye className="h-3 w-3" /> View
                         </button>
-                        {(s.status === 'queued' || s.status === 'running') && (
+                        {(s.status === 'queued' || s.status === 'running') ? (
                           <button
                             type="button"
                             onClick={() => void handleCancel(s.scan_id)}
                             className="inline-flex items-center gap-1 rounded border border-red-500/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10"
                           >
                             <Ban className="h-3 w-3" /> Cancel
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(s.scan_id)}
+                            className="inline-flex items-center gap-1 rounded border border-red-500/30 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10"
+                            title="Delete scan record"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
                           </button>
                         )}
                       </div>

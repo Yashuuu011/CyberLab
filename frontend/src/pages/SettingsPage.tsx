@@ -1,31 +1,78 @@
-import { RefreshCw, ShieldCheck } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import type { LayoutContext } from '../components/layout/AppLayout';
 import { DataSourceBadge } from '../components/ui/Badges';
 import { Panel } from '../components/ui/Card';
 import { EmptyState, ErrorBanner, NoticeBanner } from '../components/ui/States';
 import {
-  API_BASE_URL,
+  addAuthorizedTarget,
+  deleteAuthorizedTarget,
   extractApiError,
+  fetchAuthorizedTargets,
+  fetchBackendSettings,
   fetchModules,
   fetchSystemInfo,
+  loginUser,
+  saveBackendSetting,
+  type AuthorizedTargetItem,
+  type StoredSettingItem,
 } from '../services/api';
 import type { ModuleConfigItem, SystemInfoResponse } from '../types/cyberlab';
 
 export default function SettingsPage() {
-  const { health, healthError, healthLoading, latencyMs, lastCheckedAt, refreshHealth } =
-    useOutletContext<LayoutContext>();
+  const {
+    health,
+    healthError,
+    healthLoading,
+    latencyMs,
+    lastCheckedAt,
+    wsConnected,
+    apiBaseUrl,
+    authUser,
+    refreshHealth,
+    updateApiBaseUrl,
+    restoreDefaultApiUrl,
+    setAuthUser,
+    logout,
+  } = useOutletContext<LayoutContext>();
+
   const connected = Boolean(health && health.status === 'ok');
 
+  // Runtime Backend URL
+  const [urlInput, setUrlInput] = useState(apiBaseUrl);
+  const [urlMsg, setUrlMsg] = useState<string | null>(null);
+
+  // Auth login state
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginErr, setLoginErr] = useState<string | null>(null);
+
+  // System metadata
   const [sysInfo, setSysInfo] = useState<SystemInfoResponse | null>(null);
   const [modules, setModules] = useState<ModuleConfigItem[]>([]);
   const [infoError, setInfoError] = useState<string | null>(null);
   const [infoLoading, setInfoLoading] = useState(false);
 
-  const [strictScope, setStrictScope] = useState(true);
-  const [showSampleBadge, setShowSampleBadge] = useState(true);
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  // Authorized targets CRUD
+  const [targets, setTargets] = useState<AuthorizedTargetItem[]>([]);
+  const [newTarget, setNewTarget] = useState('');
+  const [newTargetType, setNewTargetType] = useState<'host' | 'ip' | 'cidr' | 'domain'>('domain');
+  const [newTargetDesc, setNewTargetDesc] = useState('');
+  const [targetErr, setTargetErr] = useState<string | null>(null);
+  const [targetMsg, setTargetMsg] = useState<string | null>(null);
+
+  // Real DB Settings editor
+  const [dbSettings, setDbSettings] = useState<StoredSettingItem[]>([]);
+  const [settingKey, setSettingKey] = useState('lab_banner_note');
+  const [settingVal, setSettingVal] = useState('');
+  const [settingMsg, setSettingMsg] = useState<string | null>(null);
+  const [settingErr, setSettingErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUrlInput(apiBaseUrl);
+  }, [apiBaseUrl]);
 
   const loadMetadata = useCallback(async () => {
     setInfoLoading(true);
@@ -43,6 +90,28 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const loadProtectedData = useCallback(async () => {
+    if (!connected || !authUser) {
+      setTargets([]);
+      setDbSettings([]);
+      return;
+    }
+    try {
+      const tResp = await fetchAuthorizedTargets();
+      setTargets(tResp.targets);
+    } catch {
+      setTargets([]);
+    }
+    if (authUser.role === 'admin') {
+      try {
+        const sResp = await fetchBackendSettings();
+        setDbSettings(sResp.settings);
+      } catch {
+        setDbSettings([]);
+      }
+    }
+  }, [connected, authUser]);
+
   useEffect(() => {
     if (connected) {
       void loadMetadata();
@@ -52,155 +121,349 @@ export default function SettingsPage() {
     }
   }, [connected, loadMetadata]);
 
-  const handleTestConnection = async () => {
-    await refreshHealth();
-    await loadMetadata();
+  useEffect(() => {
+    void loadProtectedData();
+  }, [loadProtectedData]);
+
+  const handleSaveBackendUrl = async (e: FormEvent) => {
+    e.preventDefault();
+    setUrlMsg(null);
+    await updateApiBaseUrl(urlInput);
+    setUrlMsg('Backend URL updated in browser storage.');
+    window.setTimeout(() => setUrlMsg(null), 3000);
   };
 
-  const handleSave = () => {
-    setSavedMsg('UI preferences saved locally for this browser session.');
-    window.setTimeout(() => setSavedMsg(null), 3000);
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setLoginErr(null);
+    setLoginBusy(true);
+    try {
+      const res = await loginUser(loginUsername.trim(), loginPassword);
+      setAuthUser(res.user);
+      setLoginPassword('');
+    } catch (err) {
+      setLoginErr(extractApiError(err).message);
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleAddTarget = async (e: FormEvent) => {
+    e.preventDefault();
+    setTargetErr(null);
+    setTargetMsg(null);
+    if (!newTarget.trim()) return;
+    try {
+      await addAuthorizedTarget({
+        target: newTarget.trim(),
+        target_type: newTargetType,
+        description: newTargetDesc.trim() || 'Added via CyberLab Web UI',
+        owner: authUser?.username ?? 'lab-admin',
+      });
+      setNewTarget('');
+      setNewTargetDesc('');
+      setTargetMsg('Authorized target added.');
+      await loadProtectedData();
+      window.setTimeout(() => setTargetMsg(null), 3000);
+    } catch (err) {
+      setTargetErr(extractApiError(err).message);
+    }
+  };
+
+  const handleDeleteTarget = async (id: number) => {
+    setTargetErr(null);
+    try {
+      await deleteAuthorizedTarget(id);
+      await loadProtectedData();
+    } catch (err) {
+      setTargetErr(extractApiError(err).message);
+    }
+  };
+
+  const handleSaveSetting = async (e: FormEvent) => {
+    e.preventDefault();
+    setSettingErr(null);
+    setSettingMsg(null);
+    if (!settingKey.trim()) return;
+    try {
+      await saveBackendSetting(settingKey.trim(), settingVal);
+      setSettingMsg('Saved to backend database.');
+      await loadProtectedData();
+      window.setTimeout(() => setSettingMsg(null), 3000);
+    } catch (err) {
+      setSettingErr(extractApiError(err).message);
+    }
   };
 
   return (
     <div className="space-y-6">
       <NoticeBanner title="Secret Hygiene">
-        API secrets, JWT keys, and database credentials are never exposed to the browser. Configure
-        backend secrets strictly inside <code className="font-mono text-blue-200">F:\CyberLab\.env</code>.
+        Backend secrets (JWT keys, DB passwords, admin bootstrap password) live strictly in your
+        server environment (<code className="font-mono text-blue-200">.env</code> / Render env vars),
+        never in frontend code.
       </NoticeBanner>
 
+      {/* Row 1: Backend URL + Account Login */}
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel
-          title="Backend Connection"
-          subtitle="Live status via Axios (src/services/api.ts)"
+          title="Backend Server Connection"
+          subtitle="Configure your FastAPI / Render URL directly in the browser"
           action={<DataSourceBadge source={connected ? 'REAL_LIVE' : 'DEMO_SIMULATED'} />}
         >
-          <div className="space-y-2.5 text-xs">
-            <InfoRow label="VITE_API_BASE_URL" value={API_BASE_URL || '(Relative — Vite /api proxy)'} />
-            <InfoRow label="Health Endpoint" value="GET /api/health" />
-            <InfoRow
-              label="Connection State"
-              value={connected ? `Connected (${latencyMs ?? '—'} ms)` : 'Disconnected'}
-            />
-            <InfoRow label="Last Checked" value={lastCheckedAt ?? 'Pending'} />
-            <InfoRow
-              label="Database Engine"
-              value={health?.database?.engine?.toUpperCase() ?? 'Unavailable'}
-            />
-            <InfoRow
-              label="Python Runtime"
-              value={sysInfo?.runtime.python_version ?? health?.runtime?.python_version ?? 'Unavailable'}
-            />
+          <form onSubmit={(e) => void handleSaveBackendUrl(e)} className="space-y-3 text-xs">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-300" htmlFor="api-url">
+                Backend API Base URL
+              </label>
+              <input
+                id="api-url"
+                type="url"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="https://cyberlab-backend.onrender.com or http://127.0.0.1:8000"
+                className="w-full rounded-lg border border-slate-700 bg-[#080d18] px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
 
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" /> Save &amp; Connect
+              </button>
+              <button
+                type="button"
+                onClick={() => void restoreDefaultApiUrl()}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:text-white"
+              >
+                Reset Default
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshHealth();
+                  void loadMetadata();
+                }}
+                disabled={healthLoading || infoLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:border-blue-500/50 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${healthLoading || infoLoading ? 'animate-spin' : ''}`} />
+                Test
+              </button>
+            </div>
+
+            {urlMsg && <p className="text-[11px] text-emerald-300">{urlMsg}</p>}
             {(healthError || (connected && infoError)) && (
               <ErrorBanner message={healthError ?? infoError ?? 'Failed to reach API.'} />
             )}
 
-            <button
-              type="button"
-              onClick={() => void handleTestConnection()}
-              disabled={healthLoading || infoLoading}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-blue-500/50 hover:text-blue-300 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${healthLoading || infoLoading ? 'animate-spin' : ''}`} />
-              Test Backend Connection
-            </button>
-          </div>
+            <div className="space-y-1.5 pt-2">
+              <InfoRow
+                label="Status"
+                value={
+                  connected
+                    ? wsConnected
+                      ? 'Connected (Live WebSocket)'
+                      : `Connected (${latencyMs ?? '—'} ms)`
+                    : 'Disconnected'
+                }
+              />
+              <InfoRow label="Last Checked" value={lastCheckedAt ?? 'Pending'} />
+              <InfoRow
+                label="Database Engine"
+                value={health?.database?.engine?.toUpperCase() ?? 'Unavailable'}
+              />
+            </div>
+          </form>
         </Panel>
 
-        <Panel title="Laboratory Preferences" subtitle="Local UI safety & display options">
-          <div className="space-y-4 text-xs text-slate-300">
-            <label className="flex items-start gap-3 rounded-lg border border-slate-800 bg-[#080d18] p-3">
-              <input
-                type="checkbox"
-                checked={strictScope}
-                onChange={(e) => setStrictScope(e.target.checked)}
-                className="mt-0.5"
-              />
-              <div>
-                <p className="font-medium text-white">Authorized Target Reminder</p>
-                <p className="text-[11px] text-slate-400">
-                  Keep active scan forms constrained to authorized lab scopes only.
+        <Panel
+          title="Account Login (JWT / RBAC)"
+          subtitle="Sign in to write alerts, add authorized targets, and edit DB settings"
+        >
+          {authUser ? (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-200">
+                <p className="font-semibold">
+                  Signed in as <span className="font-mono">{authUser.username}</span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-emerald-200/80">
+                  Role: <span className="font-mono uppercase">{authUser.role}</span> · {authUser.email}
                 </p>
               </div>
-            </label>
-
-            <label className="flex items-start gap-3 rounded-lg border border-slate-800 bg-[#080d18] p-3">
-              <input
-                type="checkbox"
-                checked={showSampleBadge}
-                onChange={(e) => setShowSampleBadge(e.target.checked)}
-                className="mt-0.5"
-              />
-              <div>
-                <p className="font-medium text-white">Highlight Sample Data Provenance</p>
-                <p className="text-[11px] text-slate-400">
-                  Always distinguish DEMO_SIMULATED data from real security telemetry.
-                </p>
-              </div>
-            </label>
-
-            {sysInfo && (
-              <div className="rounded-lg border border-slate-800 bg-[#080d18] p-3 text-[11px] text-slate-400">
-                <p className="font-semibold text-slate-200">Backend Security Controls (Live)</p>
-                <p className="mt-1">
-                  Password Hash: <span className="font-mono text-emerald-300">{sysInfo.security_controls.password_hashing}</span> ·
-                  Auth: <span className="font-mono text-slate-200">{sysInfo.security_controls.auth_mechanism}</span> ·
-                  Audit Chain: <span className="font-mono text-emerald-300">{sysInfo.security_controls.audit_hash_chain}</span>
-                </p>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={handleSave}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                onClick={logout}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:border-red-500/50 hover:text-red-300"
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Save Preferences
+                <LogOut className="h-3.5 w-3.5" /> Sign Out
               </button>
-              {savedMsg && <span className="text-[11px] text-emerald-300">{savedMsg}</span>}
             </div>
-          </div>
+          ) : (
+            <form onSubmit={(e) => void handleLogin(e)} className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-300" htmlFor="login-user">
+                  Username
+                </label>
+                <input
+                  id="login-user"
+                  type="text"
+                  value={loginUsername}
+                  onChange={(e) => setLoginUsername(e.target.value)}
+                  placeholder="admin"
+                  required
+                  className="w-full rounded-lg border border-slate-700 bg-[#080d18] px-3 py-2 text-xs text-white focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-300" htmlFor="login-pass">
+                  Password
+                </label>
+                <input
+                  id="login-pass"
+                  type="password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Your BOOTSTRAP_ADMIN_PASSWORD"
+                  required
+                  className="w-full rounded-lg border border-slate-700 bg-[#080d18] px-3 py-2 text-xs text-white focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              {loginErr && <ErrorBanner message={loginErr} />}
+              <button
+                type="submit"
+                disabled={!connected || loginBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {loginBusy ? 'Signing in...' : 'Sign In'}
+              </button>
+            </form>
+          )}
         </Panel>
       </div>
 
-      {/* Live External Tools Probe */}
+      {/* Row 2: Authorized Targets Manager */}
       <Panel
-        title="Optional External Tools Readiness"
-        subtitle="Reported live by GET /api/system/info"
-        action={<DataSourceBadge source={sysInfo ? 'REAL_LIVE' : 'DEMO_SIMULATED'} />}
+        title="Authorized Targets Allowlist"
+        subtitle="Add domains, hosts, or lab IPs authorized for Web Recon & Vulnerability Scanner"
+        action={authUser && <DataSourceBadge source="REAL_LIVE" />}
       >
-        {!sysInfo ? (
+        {!authUser ? (
           <EmptyState
-            title="Tool status unavailable"
-            description="Connect to the FastAPI backend to inspect optional CLI tool readiness."
+            title="Sign in required"
+            description="Sign in as admin above to add or remove authorized testing targets in the database."
           />
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {sysInfo.external_tools.map((tool) => (
-              <div
-                key={tool.name}
-                className="rounded-lg border border-slate-800 bg-[#080d18] p-3 text-xs"
-              >
-                <p className="font-mono font-semibold text-white">{tool.name}</p>
-                <span
-                  className={`mt-2 inline-block rounded px-2 py-0.5 text-[10px] font-medium ${
-                    tool.status === 'AVAILABLE'
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-slate-800 text-slate-400'
-                  }`}
+          <div className="space-y-4">
+            {authUser.role === 'admin' && (
+              <form onSubmit={(e) => void handleAddTarget(e)} className="grid gap-2 sm:grid-cols-4">
+                <input
+                  type="text"
+                  value={newTarget}
+                  onChange={(e) => setNewTarget(e.target.value)}
+                  placeholder="e.g. scanme.nmap.org or 192.168.56.10"
+                  required
+                  className="rounded-lg border border-slate-700 bg-[#080d18] px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none sm:col-span-2"
+                />
+                <select
+                  value={newTargetType}
+                  onChange={(e) => setNewTargetType(e.target.value as typeof newTargetType)}
+                  className="rounded-lg border border-slate-700 bg-[#080d18] px-3 py-2 text-xs text-white focus:border-blue-500 focus:outline-none"
                 >
-                  {tool.status}
-                </span>
-              </div>
-            ))}
+                  <option value="domain">domain</option>
+                  <option value="host">host</option>
+                  <option value="ip">ip</option>
+                  <option value="cidr">cidr</option>
+                </select>
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Target
+                </button>
+              </form>
+            )}
+            {targetErr && <ErrorBanner message={targetErr} />}
+            {targetMsg && <p className="text-xs text-emerald-300">{targetMsg}</p>}
+            <div className="space-y-2">
+              {targets.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080d18] px-3 py-2 text-xs"
+                >
+                  <div>
+                    <span className="font-mono font-semibold text-emerald-300">{t.target}</span>
+                    <span className="ml-2 text-[11px] text-slate-400">
+                      ({t.target_type}) · {t.description || 'Authorized lab target'}
+                    </span>
+                  </div>
+                  {authUser.role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteTarget(t.id)}
+                      className="rounded border border-red-500/30 p-1 text-red-300 hover:bg-red-500/10"
+                      title="Remove target"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </Panel>
 
-      {/* Live Registered Modules */}
+      {/* Row 3: Live DB Key-Value Settings (Admin) */}
+      {authUser?.role === 'admin' && (
+        <Panel
+          title="Database Settings Editor"
+          subtitle="Persisted directly in the SQLAlchemy settings table (PUT /api/db/settings/{key})"
+        >
+          <form onSubmit={(e) => void handleSaveSetting(e)} className="mb-4 grid gap-2 sm:grid-cols-3">
+            <input
+              type="text"
+              value={settingKey}
+              onChange={(e) => setSettingKey(e.target.value)}
+              placeholder="setting_key (non-secret)"
+              required
+              className="rounded-lg border border-slate-700 bg-[#080d18] px-3 py-2 font-mono text-xs text-white focus:border-blue-500 focus:outline-none"
+            />
+            <input
+              type="text"
+              value={settingVal}
+              onChange={(e) => setSettingVal(e.target.value)}
+              placeholder="setting value"
+              className="rounded-lg border border-slate-700 bg-[#080d18] px-3 py-2 text-xs text-white focus:border-blue-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              Save to Database
+            </button>
+          </form>
+          {settingErr && <ErrorBanner message={settingErr} />}
+          {settingMsg && <p className="mb-2 text-xs text-emerald-300">{settingMsg}</p>}
+          {dbSettings.length > 0 && (
+            <div className="space-y-1.5 text-xs">
+              {dbSettings.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between rounded border border-slate-800 bg-[#080d18] px-3 py-2"
+                >
+                  <span className="font-mono text-blue-300">{s.setting_key}</span>
+                  <span className="font-mono text-slate-200">{JSON.stringify(s.setting_value)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+      )}
+
+      {/* Row 4: Registered Backend Modules */}
       <Panel
         title="Registered Backend Modules"
         subtitle="Loaded live from GET /api/modules"
@@ -209,7 +472,7 @@ export default function SettingsPage() {
         {modules.length === 0 ? (
           <EmptyState
             title="No module registry loaded"
-            description="Start FastAPI to load the 9 registered backend module configurations."
+            description="Connect to FastAPI to load the 9 registered backend module configurations."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -248,13 +511,18 @@ export default function SettingsPage() {
           </div>
         )}
       </Panel>
+      {sysInfo && (
+        <p className="text-center font-mono text-[11px] text-slate-500">
+          {sysInfo.service} v{sysInfo.version} · Python {sysInfo.runtime.python_version} · {sysInfo.security_controls.password_hashing} · Audit {sysInfo.security_controls.audit_hash_chain}
+        </p>
+      )}
     </div>
   );
 }
 
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080d18] px-3 py-2.5">
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080d18] px-3 py-2">
       <span className="text-slate-400">{label}</span>
       <span className="truncate font-mono text-slate-200">{value}</span>
     </div>

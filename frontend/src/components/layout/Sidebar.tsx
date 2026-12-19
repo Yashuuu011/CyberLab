@@ -99,7 +99,7 @@ export function Sidebar({
           <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3">
             <p className="text-[11px] font-semibold text-emerald-300">Authorized Lab Only</p>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-              Restricted to owned systems &amp; isolated training targets. UI preview mode active.
+              Restricted to owned systems &amp; isolated training targets. Real-time SOC workspace.
             </p>
           </div>
         </div>
